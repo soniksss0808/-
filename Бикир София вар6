@@ -1,0 +1,221 @@
+import json
+from typing import List, Dict, Any
+
+
+class Subscription:
+    """Базовый класс, представляющий подписку."""
+
+    def __init__(
+        self,
+        subscription_id: str,
+        user_name: str,
+        plan_name: str,
+        status: str,
+        start_date: str,
+        end_date: str,
+        monthly_cost: float
+    ):
+        # Примечание: subscription_id - приватный атрибут класса
+        self.__subscription_id = subscription_id
+        self.user_name = user_name
+        self.plan_name = plan_name
+        self.status = status
+        self.start_date = start_date
+        self.end_date = end_date
+        self.monthly_cost = monthly_cost
+
+    @property
+    def subscription_id(self) -> str:
+        """Геттер для приватного атрибута subscription_id."""
+        return self.__subscription_id
+
+    def __str__(self) -> str:
+        return (
+            f"Subscription(id={self.__subscription_id}, user={self.user_name}, "
+            f"plan={self.plan_name}, status={self.status}, cost={self.monthly_cost})"
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Subscription):
+            return NotImplemented
+        return self.__subscription_id == other.subscription_id
+
+
+class ActiveSubscription(Subscription):
+    """Класс-наследник для активных подписок."""
+
+    def __init__(
+        self,
+        subscription_id: str,
+        user_name: str,
+        plan_name: str,
+        start_date: str,
+        end_date: str,
+        monthly_cost: float
+    ):
+        super().__init__(
+            subscription_id=subscription_id,
+            user_name=user_name,
+            plan_name=plan_name,
+            status="Active",
+            start_date=start_date,
+            end_date=end_date,
+            monthly_cost=monthly_cost
+        )
+
+    def __str__(self) -> str:
+        return f"[ACTIVE] {super().__str__()}"
+
+
+def load_data(file_path: str) -> List[Dict[str, Any]]:
+    """Чтение данных из JSON-файла с обработкой ошибок."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            data = json.load(file)
+            if not isinstance(data, list):
+                raise ValueError("Ожидался список объектов в JSON-файле.")
+            return data
+    except FileNotFoundError:
+        print(f"Ошибка: Файл '{file_path}' не найден.")
+        return []
+    except json.JSONDecodeError:
+        print(f"Ошибка: Некорректный JSON в файле '{file_path}'.")
+        return []
+    except Exception as exc:
+        print(f"Непредвиденная ошибка при чтении файла: {exc}")
+        return []
+
+
+def create_subscriptions(raw_data: List[Dict[str, Any]]) -> List[Subscription]:
+    """Преобразование словарей в объекты классов с обработкой отсутствия ключей."""
+    subscriptions: List[Subscription] = []
+    required_keys = (
+        "subscription_id",
+        "user_name",
+        "plan_name",
+        "status",
+        "start_date",
+        "end_date",
+        "monthly_cost",
+    )
+
+    for item in raw_data:
+        try:
+            # Проверка наличия всех необходимых ключей
+            for key in required_keys:
+                if key not in item:
+                    raise KeyError(f"Отсутствует ключ '{key}'")
+
+            if item["status"] == "Active":
+                sub = ActiveSubscription(
+                    subscription_id=item["subscription_id"],
+                    user_name=item["user_name"],
+                    plan_name=item["plan_name"],
+                    start_date=item["start_date"],
+                    end_date=item["end_date"],
+                    monthly_cost=float(item["monthly_cost"]),
+                )
+            else:
+                sub = Subscription(
+                    subscription_id=item["subscription_id"],
+                    user_name=item["user_name"],
+                    plan_name=item["plan_name"],
+                    status=item["status"],
+                    start_date=item["start_date"],
+                    end_date=item["end_date"],
+                    monthly_cost=float(item["monthly_cost"]),
+                )
+            subscriptions.append(sub)
+        except KeyError as exc:
+            print(f"Предупреждение: пропущена запись из-за ошибки ключей ({exc}).")
+        except (ValueError, TypeError) as exc:
+            print(f"Предупреждение: некорректные данные в записи ({exc}).")
+
+    return subscriptions
+
+
+def count_by_status(subscriptions: List[Subscription]) -> Dict[str, int]:
+    """1. Подсчёт количества подписок по каждому статусу."""
+    counts = {"Active": 0, "Canceled": 0, "Expired": 0}
+    for sub in subscriptions:
+        if sub.status in counts:
+            counts[sub.status] += 1
+    return counts
+
+
+def top_plan_by_active_mrr(subscriptions: List[Subscription]) -> str:
+    """2. Таррифный план с наибольшей суммой ежемесячного дохода (MRR) среди Active."""
+    mrr_by_plan: Dict[str, float] = {}
+    for sub in subscriptions:
+        if sub.status == "Active":
+            mrr_by_plan[sub.plan_name] = (
+                mrr_by_plan.get(sub.plan_name, 0.0) + sub.monthly_cost
+            )
+    if not mrr_by_plan:
+        return "Нет данных"
+    return max(mrr_by_plan.items(), key=lambda x: x[1])[0]
+
+
+def top_user_by_canceled(subscriptions: List[Subscription]) -> str:
+    """3. Пользователь с наибольшим количеством отменённых (Canceled) подписок."""
+    canceled_counts: Dict[str, int] = {}
+    for sub in subscriptions:
+        if sub.status == "Canceled":
+            canceled_counts[sub.user_name] = canceled_counts.get(sub.user_name, 0) + 1
+    if not canceled_counts:
+        return "Нет данных"
+    return max(canceled_counts.items(), key=lambda x: x[1])[0]
+
+
+def average_cost_by_plan(subscriptions: List[Subscription]) -> Dict[str, float]:
+    """4. Средняя стоимость подписки (monthly_cost) для каждого тарифного плана."""
+    sums: Dict[str, float] = {}
+    counts: Dict[str, int] = {}
+    for sub in subscriptions:
+        sums[sub.plan_name] = sums.get(sub.plan_name, 0.0) + sub.monthly_cost
+        counts[sub.plan_name] = counts.get(sub.plan_name, 0) + 1
+
+    averages = {
+        plan: round(sums[plan] / counts[plan], 2) for plan in sums
+    }
+    return averages
+
+
+def save_result(file_path: str, result: Dict[str, Any]) -> None:
+    """5. Запись результатов в JSON-файл."""
+    try:
+        with open(file_path, "w", encoding="utf-8") as file:
+            json.dump(result, file, ensure_ascii=False, indent=4)
+        print(f"Результаты успешно записаны в '{file_path}'.")
+    except IOError as exc:
+        print(f"Ошибка записи в файл '{file_path}': {exc}")
+
+
+def main() -> None:
+    input_file = "V_6_data.json"
+    output_file = "result.json"
+
+    raw_data = load_data(input_file)
+    if not raw_data:
+        print("Данные отсутствуют или не загружены.")
+        return
+
+    subscriptions = create_subscriptions(raw_data)
+
+    # Проверка работы методов __str__ и __eq__
+    if len(subscriptions) >= 2:
+        _ = str(subscriptions[0])
+        _ = subscriptions[0] == subscriptions[1]
+
+    result = {
+        "status_counts": count_by_status(subscriptions),
+        "top_active_mrr_plan": top_plan_by_active_mrr(subscriptions),
+        "top_canceled_user": top_user_by_canceled(subscriptions),
+        "average_cost_by_plan": average_cost_by_plan(subscriptions),
+    }
+
+    save_result(output_file, result)
+
+
+if __name__ == "__main__":
+    main()
